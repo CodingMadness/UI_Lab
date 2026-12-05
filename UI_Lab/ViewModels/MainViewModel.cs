@@ -14,6 +14,8 @@ public sealed record Anchor(string Name, int DbfId, int Score) : BaseCard(Name, 
 }
 public sealed record Supporter(string Name, int DbfId, int Score, List<string>? Reasons = null) : BaseCard(Name, DbfId, Score);
 
+
+
 public partial class MainViewModel : ViewModelBase
 {
     private static BaseCard DefineCard<TCard>(string name) where TCard : BaseCard
@@ -29,6 +31,18 @@ public partial class MainViewModel : ViewModelBase
 
     [Observable]
     public partial IEnumerable<Anchor> AllAnchors { get; set; }
+
+        
+    public sealed record Dummy(DateTime Now, int Hour, IEnumerable<int> Values);
+
+    [Observable]
+    public partial IEnumerable<Dummy> Dummies { get; set; } =
+    [
+        new(DateTime.Now, 12, Enumerable.Range(35,60)),
+        new(DateTime.Now - TimeSpan.FromHours(45), 11, Enumerable.Range(30, 50)),
+        new(DateTime.Now - TimeSpan.FromHours(24), 10, Enumerable.Range(20, 40)),
+        new(DateTime.Now - TimeSpan.FromHours(20), 9, Enumerable.Range(10, 30)),
+    ];
     
     [Observable]
     public partial Anchor? SelectedAnchor { get; set; }
@@ -44,7 +58,7 @@ public partial class MainViewModel : ViewModelBase
     public MainViewModel()
     {
         var anchors = new List<Anchor>();
-
+        
         foreach (var cards in SupportersPerAnchor.Select(kvp => kvp.Value))
         {
             if (cards.FirstOrDefault() is not Anchor anchor)

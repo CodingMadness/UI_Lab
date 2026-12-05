@@ -18,10 +18,10 @@
 
     <views:MasterDetailView>
         <views:Master 
-            Items="{Binding AllAnchors}"
-            Display="Name"/>
+            Items="{Binding Dummies}"
+            Display="Now"/>
         <views:Details 
-            Items="Supporters"
-            DisplayProperties="Name,DbfId,Score"/>
+            Items="Values"
+            DisplayProperties="None"/>
     </views:MasterDetailView>
 </Window>

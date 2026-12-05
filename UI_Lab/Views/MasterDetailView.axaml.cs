@@ -15,8 +15,7 @@ namespace UI_Lab.Views;
 
 public partial class Master : StyledElement
 {
-    [GeneratedStyledProperty]
-    public partial IEnumerable? Items { get; set; }
+    [GeneratedStyledProperty] public partial IEnumerable? Items { get; set; }
 
     [GeneratedStyledProperty(DefaultValue = "Name")]
     public partial string? Display { get; set; }
@@ -24,11 +23,9 @@ public partial class Master : StyledElement
 
 public partial class Details : StyledElement
 {
-    [GeneratedStyledProperty]
-    public partial string? Items { get; set; }
+    [GeneratedStyledProperty] public partial string? Items { get; set; }
 
-    [GeneratedStyledProperty]
-    public partial string? DisplayProperties { get; set; }
+    [GeneratedStyledProperty] public partial string? DisplayProperties { get; set; }
 }
 
 public class MasterDetailView : TemplatedControl
@@ -40,8 +37,7 @@ public class MasterDetailView : TemplatedControl
     private Master? _master;
     private Details? _details;
 
-    [Content]
-    public AvaloniaList<object> Areas { get; } = new();
+    [Content] public AvaloniaList<object> Areas { get; } = [];
 
     public MasterDetailView()
     {
@@ -116,6 +112,9 @@ public class MasterDetailView : TemplatedControl
             _detailHost.DataContext = _masterList?.SelectedItem;
     }
 
+    private static bool IsNone(string? value) =>
+        string.Equals(value, "None", StringComparison.OrdinalIgnoreCase);
+
     private void ApplyDynamicTemplates()
     {
         if (_masterList != null && _master != null)
@@ -125,27 +124,32 @@ public class MasterDetailView : TemplatedControl
                 new Binding(nameof(Master.Items)) { Source = _master });
 
             if (!string.IsNullOrWhiteSpace(_master.Display))
-                _masterList.ItemTemplate = BuildSinglePropertyTemplate(_master.Display);
+                _masterList.ItemTemplate = IsNone(_master.Display)
+                    ? BuildRawTemplate()
+                    : BuildSinglePropertyTemplate(_master.Display);
         }
 
         var path = _details?.Items;
         var properties = _details?.DisplayProperties;
+        var rawDetails = IsNone(properties);
 
         if (_detailList != null && !string.IsNullOrWhiteSpace(path))
         {
             _detailList.Bind(ItemsControl.ItemsSourceProperty, new Binding(path));
-            if (!string.IsNullOrWhiteSpace(properties))
-                _detailList.ItemTemplate = BuildMultiPropertyTemplate(properties);
+            _detailList.ItemTemplate = rawDetails || string.IsNullOrWhiteSpace(properties)
+                ? BuildRawTemplate()
+                : BuildMultiPropertyTemplate(properties);
         }
 
         if (_selectedHeader == null)
             return;
 
         _selectedHeader.Children.Clear();
-        if (string.IsNullOrWhiteSpace(properties))
+        if (rawDetails || string.IsNullOrWhiteSpace(properties))
             return;
 
-        foreach (var name in properties.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        foreach (var name in properties.Split(',',
+                     StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             var block = new TextBlock();
             block.Bind(TextBlock.TextProperty, new Binding(name));
@@ -153,20 +157,27 @@ public class MasterDetailView : TemplatedControl
         }
     }
 
-    private static IDataTemplate BuildSinglePropertyTemplate(string propertyName)
+    private static IDataTemplate BuildRawTemplate()
     {
         return new FuncDataTemplate<object>((_, _) =>
+        {
+            var block = new TextBlock();
+            block.Bind(TextBlock.TextProperty, new Binding());
+            return block;
+        });
+    }
+
+    private static IDataTemplate BuildSinglePropertyTemplate(string propertyName) =>
+        new FuncDataTemplate<object>((_, _) =>
         {
             var block = new TextBlock();
             block.Bind(TextBlock.TextProperty, new Binding(propertyName));
             return block;
         });
-    }
 
     private static IDataTemplate BuildMultiPropertyTemplate(string properties)
     {
         var names = properties.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-
         return new FuncDataTemplate<object>((_, _) =>
         {
             var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
