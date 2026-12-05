@@ -16,10 +16,12 @@
         <vm:MainViewModel />
     </Design.DataContext>
 
-    <views:MasterDetailView
-        MasterItems="{Binding AllAnchors}"
-        SelectedItem="{Binding SelectedItem}"
-        MasterDisplay="Name"
-        DetailItemsPath="Supporters"
-        DetailDisplayProperties="Name,DbfId,Score"/>
+    <views:MasterDetailView>
+        <views:Master 
+            Items="{Binding AllAnchors}"
+            Display="Name"/>
+        <views:Details 
+            Items="Supporters"
+            DisplayProperties="Name,DbfId,Score"/>
+    </views:MasterDetailView>
 </Window>

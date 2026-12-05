@@ -31,7 +31,7 @@ public partial class MainViewModel : ViewModelBase
     public partial IEnumerable<Anchor> AllAnchors { get; set; }
     
     [Observable]
-    public partial Anchor? SelectedItem { get; set; }
+    public partial Anchor? SelectedAnchor { get; set; }
 
     private Dictionary<string, List<BaseCard>> SupportersPerAnchor { get; set; } = new()
     {

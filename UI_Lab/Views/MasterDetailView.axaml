@@ -7,13 +7,9 @@
     <Style Selector="controls|MasterDetailView">
         <Setter Property="Template">
             <ControlTemplate>
-                <Grid ColumnDefinitions="250,*,*">
-                    <ListBox x:Name="PART_MasterList" Grid.Column="0"
-                             ItemsSource="{TemplateBinding MasterItems}"
-                             SelectedItem="{TemplateBinding SelectedItem, Mode=TwoWay}" />
-
-                    <StackPanel Grid.Column="1" Margin="16"
-                                DataContext="{TemplateBinding SelectedItem}">
+                <Grid ColumnDefinitions="250,*">
+                    <ListBox x:Name="PART_MasterList" Grid.Column="0" />
+                    <StackPanel x:Name="PART_DetailHost" Grid.Column="1" Margin="16">
                         <StackPanel x:Name="PART_SelectedHeader" Spacing="4" />
                         <ListBox x:Name="PART_DetailList" Margin="0,12,0,0" />
                     </StackPanel>

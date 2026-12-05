@@ -1,94 +1,165 @@
 ﻿using System;
-using System.Collections.Generic;
-using System.Linq;
+using System.Collections;
+using System.Collections.Specialized;
 
 using Avalonia;
+using Avalonia.Collections;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
 using Avalonia.Data;
 using Avalonia.Layout;
-using Avalonia.VisualTree;
-
-using DotNext;
+using Avalonia.Metadata;
 
 namespace UI_Lab.Views;
 
-public partial class MasterDetailView : TemplatedControl
+public partial class Master : StyledElement
 {
-    [GeneratedStyledProperty(DefaultBindingMode = BindingMode.TwoWay)]
-    public partial IEnumerable<object>? MasterItems { get; set; }
+    [GeneratedStyledProperty]
+    public partial IEnumerable? Items { get; set; }
 
-    [GeneratedStyledProperty(DefaultBindingMode = BindingMode.TwoWay)]
-    public partial object? SelectedItem { get; set; }
+    [GeneratedStyledProperty(DefaultValue = "Name")]
+    public partial string? Display { get; set; }
+}
+
+public partial class Details : StyledElement
+{
+    [GeneratedStyledProperty]
+    public partial string? Items { get; set; }
 
     [GeneratedStyledProperty]
-    public partial string? MasterDisplay { get; set; }
+    public partial string? DisplayProperties { get; set; }
+}
 
-    [GeneratedStyledProperty(DefaultBindingMode = BindingMode.TwoWay)]
-    public partial string? DetailItemsPath { get; set; }
-
-    [GeneratedStyledProperty] public partial string? DetailDisplayProperties { get; set; }
-
+public class MasterDetailView : TemplatedControl
+{
     private ListBox? _masterList;
     private ListBox? _detailList;
+    private StackPanel? _detailHost;
     private StackPanel? _selectedHeader;
+    private Master? _master;
+    private Details? _details;
+
+    [Content]
+    public AvaloniaList<object> Areas { get; } = new();
+
+    public MasterDetailView()
+    {
+        Areas.CollectionChanged += OnAreasChanged;
+    }
+
+    private void OnAreasChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (e.NewItems == null)
+            return;
+
+        foreach (var item in e.NewItems)
+        {
+            switch (item)
+            {
+                case Master master:
+                    Attach(_master, master);
+                    _master = master;
+                    break;
+                case Details details:
+                    Attach(_details, details);
+                    _details = details;
+                    break;
+            }
+        }
+
+        ApplyDynamicTemplates();
+    }
+
+    private void Attach(StyledElement? previous, StyledElement next)
+    {
+        if (previous != null)
+        {
+            previous.PropertyChanged -= OnAreaPropertyChanged;
+            LogicalChildren.Remove(previous);
+        }
+
+        next.Bind(DataContextProperty, new Binding(nameof(DataContext)) { Source = this });
+        next.PropertyChanged += OnAreaPropertyChanged;
+        LogicalChildren.Add(next);
+    }
+
+    private void OnAreaPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property == Master.DisplayProperty
+            || e.Property == Details.ItemsProperty
+            || e.Property == Details.DisplayPropertiesProperty)
+            ApplyDynamicTemplates();
+    }
 
     protected override void OnApplyTemplate(TemplateAppliedEventArgs e)
     {
         base.OnApplyTemplate(e);
+
+        if (_masterList != null)
+            _masterList.SelectionChanged -= OnMasterSelectionChanged;
+
         _masterList = e.NameScope.Find<ListBox>("PART_MasterList");
         _detailList = e.NameScope.Find<ListBox>("PART_DetailList");
+        _detailHost = e.NameScope.Find<StackPanel>("PART_DetailHost");
         _selectedHeader = e.NameScope.Find<StackPanel>("PART_SelectedHeader");
+
+        if (_masterList != null)
+            _masterList.SelectionChanged += OnMasterSelectionChanged;
+
         ApplyDynamicTemplates();
     }
 
-    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    private void OnMasterSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
-        base.OnPropertyChanged(change);
-        if (change.Property == MasterDisplayProperty
-            || change.Property == DetailItemsPathProperty
-            || change.Property == DetailDisplayPropertiesProperty)
-            ApplyDynamicTemplates();
+        if (_detailHost != null)
+            _detailHost.DataContext = _masterList?.SelectedItem;
     }
 
     private void ApplyDynamicTemplates()
     {
-         static string[] Split(string properties) => 
-             properties.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        
-        if (_masterList != null && !string.IsNullOrWhiteSpace(MasterDisplay))
-            _masterList.ItemTemplate = BuildSinglePropertyTemplate(MasterDisplay);
-
-        if (_detailList != null && !string.IsNullOrWhiteSpace(DetailItemsPath))
+        if (_masterList != null && _master != null)
         {
-            _detailList.Bind(ItemsControl.ItemsSourceProperty, new Binding(DetailItemsPath));
-            if (!string.IsNullOrWhiteSpace(DetailDisplayProperties))
-                _detailList.ItemTemplate = BuildMultiPropertyTemplate(DetailDisplayProperties);
+            _masterList.Bind(
+                ItemsControl.ItemsSourceProperty,
+                new Binding(nameof(Master.Items)) { Source = _master });
+
+            if (!string.IsNullOrWhiteSpace(_master.Display))
+                _masterList.ItemTemplate = BuildSinglePropertyTemplate(_master.Display);
         }
 
-        if (_selectedHeader != null)
+        var path = _details?.Items;
+        var properties = _details?.DisplayProperties;
+
+        if (_detailList != null && !string.IsNullOrWhiteSpace(path))
         {
-            _selectedHeader.Children.Clear();
-            if (!string.IsNullOrWhiteSpace(DetailDisplayProperties))
-            {
-                foreach (var name in Split(DetailDisplayProperties))
-                {
-                    var tb = new TextBlock();
-                    tb.Bind(TextBlock.TextProperty, new Binding(name));
-                    _selectedHeader.Children.Add(tb);
-                }
-            }
+            _detailList.Bind(ItemsControl.ItemsSourceProperty, new Binding(path));
+            if (!string.IsNullOrWhiteSpace(properties))
+                _detailList.ItemTemplate = BuildMultiPropertyTemplate(properties);
+        }
+
+        if (_selectedHeader == null)
+            return;
+
+        _selectedHeader.Children.Clear();
+        if (string.IsNullOrWhiteSpace(properties))
+            return;
+
+        foreach (var name in properties.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var block = new TextBlock();
+            block.Bind(TextBlock.TextProperty, new Binding(name));
+            _selectedHeader.Children.Add(block);
         }
     }
 
     private static IDataTemplate BuildSinglePropertyTemplate(string propertyName)
     {
-        return new FuncDataTemplate<object>((item, _) =>
+        return new FuncDataTemplate<object>((_, _) =>
         {
-            var tb = new TextBlock();
-            tb.Bind(TextBlock.TextProperty, new Binding(propertyName));
-            return tb;
+            var block = new TextBlock();
+            block.Bind(TextBlock.TextProperty, new Binding(propertyName));
+            return block;
         });
     }
 
@@ -96,14 +167,14 @@ public partial class MasterDetailView : TemplatedControl
     {
         var names = properties.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-        return new FuncDataTemplate<object>((item, _) =>
+        return new FuncDataTemplate<object>((_, _) =>
         {
             var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
             foreach (var name in names)
             {
-                var tb = new TextBlock();
-                tb.Bind(TextBlock.TextProperty, new Binding(name));
-                panel.Children.Add(tb);
+                var block = new TextBlock();
+                block.Bind(TextBlock.TextProperty, new Binding(name));
+                panel.Children.Add(block);
             }
 
             return panel;
