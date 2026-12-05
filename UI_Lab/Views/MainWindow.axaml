@@ -1,0 +1,44 @@
+<Window xmlns:theme="using:AngelSix.ThemeEngine.Generated"
+        xmlns="https://github.com/avaloniaui"
+        xmlns:local="using:UI_Lab.Themes"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:UI_Lab.ViewModels"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
+        x:Class="UI_Lab.Views.MainWindow"
+        x:DataType="vm:MainViewModel"
+        Icon="/Assets/avalonia-logo.ico"
+        Title="UI_Lab">
+
+  <Design.DataContext>
+    <!-- This only sets the DataContext for the previewer in an IDE,
+         to set the actual DataContext for runtime, set the DataContext property in code (look at App.axaml.cs) -->
+    <vm:MainViewModel />
+  </Design.DataContext>
+
+  <Grid ColumnDefinitions="250,*">
+    <!-- Master: list of items -->
+    <ListBox Grid.Column="0"
+             ItemsSource="{Binding AllAnchors}"
+             SelectedItem="{Binding SelectedItem}">
+      <ListBox.ItemTemplate>
+        <DataTemplate>
+          <TextBlock Text="{Binding Name}" />
+        </DataTemplate>
+      </ListBox.ItemTemplate>
+    </ListBox>
+
+    <!-- Detail -->
+    <StackPanel Grid.Column="1" Margin="16"
+                DataContext="{Binding SelectedItem}">
+      <TextBlock Text="{Binding DbfId}" />
+      <TextBlock Text="{Binding Score}" />
+      <!--I need only here a listbox showing the supporters per SelectedItem(Anchor)-->
+      <!--<ListBox ItemsSource="{Binding AllSupporters}">-->
+      <ListBox Grid.Column="2"
+               ItemsSource="{Binding Supporters}">
+      </ListBox>
+    </StackPanel>
+  </Grid>
+</Window>
