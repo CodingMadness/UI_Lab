@@ -7,7 +7,7 @@
     <Style Selector="controls|MasterDetailView">
         <Setter Property="Template">
             <ControlTemplate>
-                <Grid ColumnDefinitions="250,*,*">
+                <Grid ColumnDefinitions="*,*" HorizontalAlignment="Stretch">
                     <ListBox x:Name="PART_MasterList" Grid.Column="0" />
                     <StackPanel x:Name="PART_DetailHost" Grid.Column="1" Margin="16">
                         <StackPanel x:Name="PART_SelectedHeader" Spacing="4" />

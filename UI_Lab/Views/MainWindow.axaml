@@ -16,12 +16,12 @@
         <vm:MainViewModel />
     </Design.DataContext>
 
-    <views:MasterDetailView>
+    <views:MasterDetailView HorizontalAlignment="Stretch">
         <views:Master 
-            Items="{Binding Dummies}"
-            Display="Now"/>
+            Items="{Binding SupportersPerAnchor}"
+            Display="Key" />
         <views:Details 
             Items="Values"
-            DisplayProperties="None"/>
+            DisplayProperties="Index,Name" />
     </views:MasterDetailView>
 </Window>

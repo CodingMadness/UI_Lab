@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Collections.Specialized;
+using System.Linq;
 
 using Avalonia;
 using Avalonia.Collections;
@@ -44,6 +46,14 @@ public class MasterDetailView : TemplatedControl
         Areas.CollectionChanged += OnAreasChanged;
     }
 
+    private static bool IsNone(string? value) =>
+        string.Equals(value, "None", StringComparison.OrdinalIgnoreCase);
+
+    private static bool UsesIndex(string? properties) =>
+        !string.IsNullOrWhiteSpace(properties)
+        && properties.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Any(name => name.Equals("Index", StringComparison.OrdinalIgnoreCase));
+    
     private void OnAreasChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         if (e.NewItems == null)
@@ -106,14 +116,15 @@ public class MasterDetailView : TemplatedControl
         ApplyDynamicTemplates();
     }
 
+    private sealed record IndexedRow(int Index, object? Item);
+
     private void OnMasterSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
         if (_detailHost != null)
             _detailHost.DataContext = _masterList?.SelectedItem;
-    }
 
-    private static bool IsNone(string? value) =>
-        string.Equals(value, "None", StringComparison.OrdinalIgnoreCase);
+        ApplyDetails(_masterList?.SelectedItem);
+    }
 
     private void ApplyDynamicTemplates()
     {
@@ -129,32 +140,130 @@ public class MasterDetailView : TemplatedControl
                     : BuildSinglePropertyTemplate(_master.Display);
         }
 
-        var path = _details?.Items;
-        var properties = _details?.DisplayProperties;
-        var rawDetails = IsNone(properties);
+        FillHeader(_details?.DisplayProperties);
+        ApplyDetails(_masterList?.SelectedItem);
+    }
 
-        if (_detailList != null && !string.IsNullOrWhiteSpace(path))
+    private void ApplyDetails(object? selected)
+    {
+        if (_detailList == null || string.IsNullOrWhiteSpace(_details?.Items))
+            return;
+
+        var path = ResolveDetailPath(selected, _details.Items);
+        var properties = _details.DisplayProperties;
+
+        if (UsesIndex(properties))
         {
-            _detailList.Bind(ItemsControl.ItemsSourceProperty, new Binding(path));
-            _detailList.ItemTemplate = rawDetails || string.IsNullOrWhiteSpace(properties)
-                ? BuildRawTemplate()
-                : BuildMultiPropertyTemplate(properties);
+            var rows = new List<IndexedRow>();
+            if (ReadPath(selected, path) is IEnumerable source)
+            {
+                var index = 0;
+                rows.AddRange(from object? item in source select new IndexedRow(index++, item));
+            }
+
+            _detailList.ItemTemplate = BuildIndexedTemplate(properties!);
+            _detailList.ItemsSource = rows;
+            return;
         }
 
+        _detailList.ItemTemplate = IsNone(properties) || string.IsNullOrWhiteSpace(properties)
+            ? BuildRawTemplate()
+            : BuildMultiPropertyTemplate(properties!);
+        _detailList.Bind(ItemsControl.ItemsSourceProperty, new Binding(path));
+    }
+
+    private void FillHeader(string? properties)
+    {
         if (_selectedHeader == null)
             return;
 
         _selectedHeader.Children.Clear();
-        if (rawDetails || string.IsNullOrWhiteSpace(properties))
-            return;
 
-        foreach (var name in properties.Split(',',
-                     StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        var names = string.IsNullOrWhiteSpace(properties) || IsNone(properties)
+            ? []
+            : properties.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Where(name => !IsNone(name) && !name.Equals("Index", StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+
+        if (names.Length == 0)
+        {
+            if (_master?.Display is { } display && !IsNone(display))
+            {
+                var block = new TextBlock();
+                block.Bind(TextBlock.TextProperty, new Binding(display));
+                _selectedHeader.Children.Add(block);
+            }
+
+            return;
+        }
+
+        foreach (var name in names)
         {
             var block = new TextBlock();
             block.Bind(TextBlock.TextProperty, new Binding(name));
             _selectedHeader.Children.Add(block);
         }
+    }
+
+    private static string ResolveDetailPath(object? item, string path)
+    {
+        if (item == null || item.GetType().GetProperty(path) != null)
+            return path;
+
+        if (path.Equals("Values", StringComparison.OrdinalIgnoreCase) && IsDictionaryEntry(item))
+            return "Value";
+
+        return path;
+    }
+
+    private static object? ReadPath(object? item, string path) =>
+        item?.GetType().GetProperty(path)?.GetValue(item);
+
+    private static bool IsDictionaryEntry(object item)
+    {
+        var type = item.GetType();
+        return type.IsGenericType && type.GetGenericTypeDefinition() == typeof(KeyValuePair<,>);
+    }
+
+    private static IDataTemplate BuildIndexedTemplate(string properties)
+    {
+        var names = properties.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var valueNames = names
+            .Where(name => !name.Equals("Index", StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+
+        return new FuncDataTemplate<object>((item, _) =>
+        {
+            if (item is not IndexedRow row)
+                return new Panel();
+
+            var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+
+            if (names.Any(name => name.Equals("Index", StringComparison.OrdinalIgnoreCase)))
+                panel.Children.Add(new TextBlock { Text = row.Index.ToString() });
+
+            if (row.Item is null)
+                return panel;
+
+            if (valueNames.Length == 0)
+            {
+                var value = new TextBlock();
+                value.Bind(TextBlock.TextProperty, new Binding { Source = row.Item });
+                panel.Children.Add(value);
+                return panel;
+            }
+
+            foreach (var name in valueNames)
+            {
+                var block = new TextBlock();
+                block.Bind(
+                    TextBlock.TextProperty,
+                    IsNone(name) ? new Binding { Source = row.Item } : new Binding(name) { Source = row.Item });
+                panel.Children.Add(block);
+            }
+
+            return panel;
+        });
     }
 
     private static IDataTemplate BuildRawTemplate()
