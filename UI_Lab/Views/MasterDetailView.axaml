@@ -1,0 +1,24 @@
+﻿<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="using:UI_Lab.Views">
+    <Design.PreviewWith>
+        <controls:MasterDetailView />
+    </Design.PreviewWith>
+
+    <Style Selector="controls|MasterDetailView">
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Grid ColumnDefinitions="250,*,*">
+                    <ListBox Grid.Column="0"
+                             ItemsSource="{TemplateBinding MasterItems}"
+                             SelectedItem="{TemplateBinding SelectedItem}" />
+
+                    <StackPanel Grid.Column="1" Margin="16"
+                                DataContext="{TemplateBinding SelectedItem}">
+                        <ListBox x:Name="DetailList" />
+                    </StackPanel>
+                </Grid>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+</Styles>

@@ -20,4 +20,11 @@
     <PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.1" />
     <PackageReference Include="DotNext" Version="6.15.0" />
   </ItemGroup>
+
+  <ItemGroup>
+    <Compile Update="Views\MasterDetailView.axaml.cs">
+      <DependentUpon>MasterDetailView.axaml</DependentUpon>
+      <SubType>Code</SubType>
+    </Compile>
+  </ItemGroup>
 </Project>
