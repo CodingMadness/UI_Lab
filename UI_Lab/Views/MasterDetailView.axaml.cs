@@ -1,5 +1,4 @@
 ﻿using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -10,6 +9,8 @@ using Avalonia.Controls.Templates;
 using Avalonia.Data;
 using Avalonia.Layout;
 using Avalonia.VisualTree;
+
+using DotNext;
 
 namespace UI_Lab.Views;
 
@@ -27,30 +28,54 @@ public partial class MasterDetailView : TemplatedControl
     [GeneratedStyledProperty(DefaultValue = "Items", DefaultBindingMode = BindingMode.TwoWay)]
     public partial string? DetailItemsPath { get; set; }
 
-    [GeneratedStyledProperty]
-    public partial string? DetailDisplayProperties { get; set; }
-    
+    [GeneratedStyledProperty] public partial string? DetailDisplayProperties { get; set; }
+
+    private ListBox? _masterList;
+    private ListBox? _detailList;
+    private StackPanel? _selectedHeader;
+
     protected override void OnApplyTemplate(TemplateAppliedEventArgs e)
     {
         base.OnApplyTemplate(e);
-        RebuildTemplates();
+        _masterList = e.NameScope.Find<ListBox>("PART_MasterList");
+        _detailList = e.NameScope.Find<ListBox>("PART_DetailList");
+        _selectedHeader = e.NameScope.Find<StackPanel>("PART_SelectedHeader");
+        ApplyDynamicTemplates();
     }
 
-    private void RebuildTemplates()
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
-        if (this.GetVisualChildren().FirstOrDefault() is not Grid root) return;
+        base.OnPropertyChanged(change);
+        if (change.Property == MasterDisplayProperty
+            || change.Property == DetailItemsPathProperty
+            || change.Property == DetailDisplayPropertiesProperty)
+            ApplyDynamicTemplates();
+    }
 
-        var masterList = root.Children.OfType<ListBox>().FirstOrDefault();
-        var detailList = root.Children.OfType<ListBox>().Skip(1).FirstOrDefault();
+    private void ApplyDynamicTemplates()
+    {
+        if (_masterList != null && !string.IsNullOrWhiteSpace(MasterDisplay))
+            _masterList.ItemTemplate = BuildSinglePropertyTemplate(MasterDisplay);
 
-        if (MasterDisplay != null)
+        if (_detailList != null && !string.IsNullOrWhiteSpace(DetailItemsPath))
         {
-            masterList?.ItemTemplate = BuildSinglePropertyTemplate(MasterDisplay);
+            _detailList.Bind(ItemsControl.ItemsSourceProperty, new Binding(DetailItemsPath));
+            if (!string.IsNullOrWhiteSpace(DetailDisplayProperties))
+                _detailList.ItemTemplate = BuildMultiPropertyTemplate(DetailDisplayProperties);
         }
 
-        if (DetailDisplayProperties != null)
+        if (_selectedHeader != null)
         {
-            detailList?.ItemTemplate = BuildMultiPropertyTemplate(DetailDisplayProperties);
+            _selectedHeader.Children.Clear();
+            if (!string.IsNullOrWhiteSpace(DetailDisplayProperties))
+            {
+                foreach (var name in DetailDisplayProperties.AsSpan().Trim(',').EnumerateLines())
+                {
+                    var tb = new TextBlock();
+                    tb.Bind(TextBlock.TextProperty, new Binding(name.ToString()));
+                    _selectedHeader.Children.Add(tb);
+                }
+            }
         }
     }
 
@@ -77,6 +102,7 @@ public partial class MasterDetailView : TemplatedControl
                 tb.Bind(TextBlock.TextProperty, new Binding(name));
                 panel.Children.Add(tb);
             }
+
             return panel;
         });
     }

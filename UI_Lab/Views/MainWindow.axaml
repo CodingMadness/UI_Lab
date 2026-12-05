@@ -20,6 +20,6 @@
         MasterItems="{Binding AllAnchors}"
         SelectedItem="{Binding SelectedItem}"
         MasterDisplay="Name"
-        DetailItemsPath="AllSupporters"
+        DetailItemsPath="Supporters"
         DetailDisplayProperties="Name,DbfId,Score"/>
 </Window>

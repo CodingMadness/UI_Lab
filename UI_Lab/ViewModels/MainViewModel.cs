@@ -10,7 +10,7 @@ namespace UI_Lab.ViewModels;
 public record BaseCard(string Name, int DbfId, int Score);
 public sealed record Anchor(string Name, int DbfId, int Score) : BaseCard(Name, DbfId, Score)
 {
-    public IEnumerable<Supporter>? Supporters { get; init; }
+    public IEnumerable<Supporter>? Supporters { get; set; }
 }
 public sealed record Supporter(string Name, int DbfId, int Score, List<string>? Reasons = null) : BaseCard(Name, DbfId, Score);
 
