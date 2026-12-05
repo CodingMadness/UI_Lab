@@ -7,10 +7,10 @@
     <Style Selector="controls|MasterDetailView">
         <Setter Property="Template">
             <ControlTemplate>
-                <Grid ColumnDefinitions="250,*">
+                <Grid ColumnDefinitions="250,*,*">
                     <ListBox x:Name="PART_MasterList" Grid.Column="0"
                              ItemsSource="{TemplateBinding MasterItems}"
-                             SelectedItem="{TemplateBinding SelectedItem}" />
+                             SelectedItem="{TemplateBinding SelectedItem, Mode=TwoWay}" />
 
                     <StackPanel Grid.Column="1" Margin="16"
                                 DataContext="{TemplateBinding SelectedItem}">

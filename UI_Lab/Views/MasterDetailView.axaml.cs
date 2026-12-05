@@ -22,10 +22,10 @@ public partial class MasterDetailView : TemplatedControl
     [GeneratedStyledProperty(DefaultBindingMode = BindingMode.TwoWay)]
     public partial object? SelectedItem { get; set; }
 
-    [GeneratedStyledProperty(DefaultValue = "Name")]
+    [GeneratedStyledProperty]
     public partial string? MasterDisplay { get; set; }
 
-    [GeneratedStyledProperty(DefaultValue = "Items", DefaultBindingMode = BindingMode.TwoWay)]
+    [GeneratedStyledProperty(DefaultBindingMode = BindingMode.TwoWay)]
     public partial string? DetailItemsPath { get; set; }
 
     [GeneratedStyledProperty] public partial string? DetailDisplayProperties { get; set; }
@@ -54,6 +54,9 @@ public partial class MasterDetailView : TemplatedControl
 
     private void ApplyDynamicTemplates()
     {
+         static string[] Split(string properties) => 
+             properties.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        
         if (_masterList != null && !string.IsNullOrWhiteSpace(MasterDisplay))
             _masterList.ItemTemplate = BuildSinglePropertyTemplate(MasterDisplay);
 
@@ -69,10 +72,10 @@ public partial class MasterDetailView : TemplatedControl
             _selectedHeader.Children.Clear();
             if (!string.IsNullOrWhiteSpace(DetailDisplayProperties))
             {
-                foreach (var name in DetailDisplayProperties.AsSpan().Trim(',').EnumerateLines())
+                foreach (var name in Split(DetailDisplayProperties))
                 {
                     var tb = new TextBlock();
-                    tb.Bind(TextBlock.TextProperty, new Binding(name.ToString()));
+                    tb.Bind(TextBlock.TextProperty, new Binding(name));
                     _selectedHeader.Children.Add(tb);
                 }
             }

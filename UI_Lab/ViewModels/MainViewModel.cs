@@ -29,7 +29,7 @@ public partial class MainViewModel : ViewModelBase
 
     [Observable]
     public partial IEnumerable<Anchor> AllAnchors { get; set; }
-
+    
     [Observable]
     public partial Anchor? SelectedItem { get; set; }
 
