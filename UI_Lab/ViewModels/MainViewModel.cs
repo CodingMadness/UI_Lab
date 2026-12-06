@@ -18,8 +18,8 @@ public partial class MainViewModel : ViewModelBase
     private static BaseCard DefineCard<TCard>(string name) where TCard : BaseCard
     {
         TCard? x = typeof(TCard) == typeof(Anchor)
-            ? (new Anchor(name, Random.Shared.Next(20000, 90000), Random.Shared.Next(1, 17))) as TCard
-            : (new Supporter(name, Random.Shared.Next(20000, 90000), Random.Shared.Next(1, 17))) as TCard;
+            ? new Anchor(name, Random.Shared.Next(20000, 90000), Random.Shared.Next(1, 17)) as TCard
+            : new Supporter(name, Random.Shared.Next(20000, 90000), Random.Shared.Next(1, 17)) as TCard;
         return x!;
     }
 

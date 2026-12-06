@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Collections.Specialized;
@@ -53,7 +53,7 @@ public class MasterDetailView : TemplatedControl
         !string.IsNullOrWhiteSpace(properties)
         && properties.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Any(name => name.Equals("Index", StringComparison.OrdinalIgnoreCase));
-    
+
     private void OnAreasChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         if (e.NewItems == null)
@@ -179,30 +179,40 @@ public class MasterDetailView : TemplatedControl
 
         _selectedHeader.Children.Clear();
 
+        var selected = _masterList?.SelectedItem;
+        if (selected == null)
+            return;
+
         var names = string.IsNullOrWhiteSpace(properties) || IsNone(properties)
             ? []
             : properties.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .Where(name => !IsNone(name) && !name.Equals("Index", StringComparison.OrdinalIgnoreCase))
                 .ToArray();
 
-        if (names.Length == 0)
-        {
-            if (_master?.Display is { } display && !IsNone(display))
-            {
-                var block = new TextBlock();
-                block.Bind(TextBlock.TextProperty, new Binding(display));
-                _selectedHeader.Children.Add(block);
-            }
-
-            return;
-        }
+        if (names.Length == 0 && _master?.Display is { } display && !IsNone(display))
+            names = [display];
 
         foreach (var name in names)
         {
             var block = new TextBlock();
-            block.Bind(TextBlock.TextProperty, new Binding(name));
-            _selectedHeader.Children.Add(block);
+            BindText(block, name, selected);
+            if (block.Text != null || block.IsSet(TextBlock.TextProperty))
+                _selectedHeader.Children.Add(block);
         }
+    }
+
+    private static void BindText(TextBlock block, string? path, object? source)
+    {
+        if (source == null || string.IsNullOrWhiteSpace(path) || IsNone(path))
+        {
+            block.Bind(TextBlock.TextProperty, new Binding { Source = source });
+            return;
+        }
+
+        if (source.GetType().GetProperty(path) == null)
+            return;
+
+        block.Bind(TextBlock.TextProperty, new Binding(path) { Source = source });
     }
 
     private static string ResolveDetailPath(object? item, string path)
@@ -242,13 +252,13 @@ public class MasterDetailView : TemplatedControl
             if (names.Any(name => name.Equals("Index", StringComparison.OrdinalIgnoreCase)))
                 panel.Children.Add(new TextBlock { Text = row.Index.ToString() });
 
-            if (row.Item is null)
+            if (row.Item == null)
                 return panel;
 
             if (valueNames.Length == 0)
             {
                 var value = new TextBlock();
-                value.Bind(TextBlock.TextProperty, new Binding { Source = row.Item });
+                BindText(value, null, row.Item);
                 panel.Children.Add(value);
                 return panel;
             }
@@ -256,9 +266,7 @@ public class MasterDetailView : TemplatedControl
             foreach (var name in valueNames)
             {
                 var block = new TextBlock();
-                block.Bind(
-                    TextBlock.TextProperty,
-                    IsNone(name) ? new Binding { Source = row.Item } : new Binding(name) { Source = row.Item });
+                BindText(block, name, row.Item);
                 panel.Children.Add(block);
             }
 
