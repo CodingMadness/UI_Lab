@@ -19,8 +19,7 @@ public partial class Master : StyledElement
 {
     [GeneratedStyledProperty] public partial IEnumerable? Items { get; set; }
 
-    [GeneratedStyledProperty(DefaultValue = "Name")]
-    public partial string? Display { get; set; }
+    [GeneratedStyledProperty] public partial string? Display { get; set; }
 }
 
 public partial class Details : StyledElement
@@ -39,7 +38,7 @@ public class MasterDetailView : TemplatedControl
     private Master? _master;
     private Details? _details;
 
-    [Content] public AvaloniaList<object> Areas { get; } = [];
+    [Content] private AvaloniaList<object> Areas { get; } = [];
 
     public MasterDetailView()
     {

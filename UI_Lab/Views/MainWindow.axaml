@@ -10,18 +10,18 @@
         Icon="/Assets/avalonia-logo.ico"
         Title="UI_Lab">
 
-    <Design.DataContext>
-        <!-- This only sets the DataContext for the previewer in an IDE,
-         to set the actual DataContext for runtime, set the DataContext property in code (look at App.axaml.cs) -->
-        <vm:MainViewModel />
-    </Design.DataContext>
+  <Design.DataContext>
+    <!-- This only sets the DataContext for the previewer in an IDE,
+     to set the actual DataContext for runtime, set the DataContext property in code (look at App.axaml.cs) -->
+    <vm:MainViewModel />
+  </Design.DataContext>
 
-    <views:MasterDetailView HorizontalAlignment="Stretch">
-        <views:Master 
-            Items="{Binding SupportersPerAnchor}"
-            Display="Key" />
-        <views:Details 
-            Items="Values"
-            DisplayProperties="Index,Name" />
-    </views:MasterDetailView>
+  <StackPanel>
+    <Button
+      Name="btn_1"
+      Content="Download Hearthpwn Data"
+      HorizontalAlignment="Center"
+      Click="OnBtnClick">
+    </Button>
+  </StackPanel>
 </Window>

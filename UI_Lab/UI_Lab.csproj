@@ -13,12 +13,15 @@
 
   <ItemGroup>
     <PackageReference Include="AngelSix.Mvvm" Version="3.0.0" />
+    <PackageReference Include="AngelSix.ThemeEngine" Version="3.0.2" />
+    <PackageReference Include="AngelSix.ThemeEngine.Controls" Version="2.0.11" />
     <PackageReference Include="AngelSix.Themes.Default" Version="2.0.0" />
     <PackageReference Include="Avalonia" Version="12.2.1" />
     <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
     <PackageReference Include="Avalonia.Themes.Fluent2" Version="12.2.1" />
     <PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.1" />
-    <PackageReference Include="DotNext" Version="6.15.0" />
+    <PackageReference Include="DotNext" Version="6.17.0" />
+    <PackageReference Include="MessageBox.Avalonia" Version="12.1.0" />
   </ItemGroup>
 
   <ItemGroup>

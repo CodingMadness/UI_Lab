@@ -3,6 +3,9 @@ using System.Collections.Generic;
 using System.Linq;
 
 using AngelSix.Mvvm;
+using AngelSix.Themes.Default;
+
+using UI_Lab.Themes;
 
 namespace UI_Lab.ViewModels;
 
@@ -13,7 +16,7 @@ public sealed record Anchor(string Name, int DbfId, int Score) : BaseCard(Name, 
 }
 public sealed record Supporter(string Name, int DbfId, int Score, List<string>? Reasons = null) : BaseCard(Name, DbfId, Score);
 
-public partial class MainViewModel : ViewModelBase
+public partial class MainViewModel(DefaultTheme genericTheme = null!) : ViewModelBase
 {
     private static BaseCard DefineCard<TCard>(string name) where TCard : BaseCard
     {
@@ -28,7 +31,7 @@ public partial class MainViewModel : ViewModelBase
 
     [Observable]
     public partial IEnumerable<Anchor> AllAnchors { get; set; }
-    
+
     [Observable]
     public partial Dictionary<string, List<BaseCard>> SupportersPerAnchor { get; set; } = new()
     {
@@ -38,10 +41,10 @@ public partial class MainViewModel : ViewModelBase
         { "CardD", [DefineCard<Anchor>("CardD"), DefineCard<Supporter>("CardK"), DefineCard<Supporter>("CardJ")] }
     };
 
-    public MainViewModel()
+    public MainViewModel() : this(BrandTheme.Current)
     {
         var anchors = new List<Anchor>();
-        
+
         foreach (var cards in SupportersPerAnchor.Select(kvp => kvp.Value))
         {
             if (cards.FirstOrDefault() is not Anchor anchor)
@@ -54,5 +57,5 @@ public partial class MainViewModel : ViewModelBase
         AllSupporters = SupportersPerAnchor.Values
             .SelectMany(x => x)
             .OfType<Supporter>();
-    }    
+    }
 }
