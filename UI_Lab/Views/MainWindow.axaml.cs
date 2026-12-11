@@ -14,26 +14,48 @@ using Avalonia.Interactivity;
 
 namespace UI_Lab.Views;
 
-public sealed partial class HearthpwnDecks(string zenrowsApiKey, HttpClient http)
-{
-    public int PageNr { get; private set; } = 4;
-    private readonly HashSet<string> _seenDeckIds = [with(StringComparer.Ordinal)];
+public sealed record Result(string Name, string Code, int PageNr);
 
-    private async Task<string> GetHtmlAsync(string url, bool premium, CancellationToken ct)
+public sealed partial class HearthPwnDeckScrapper()
+{
+    private const string ApiKey = "ce13183831474229f1c19ef9e98fb213b13e1f52";
+    private static readonly HttpClient Client = new() { Timeout = TimeSpan.FromSeconds(240) };
+    private static readonly string DeckStringFilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Desktop), "deckcodes.txt");
+    private static readonly StreamWriter Writer = new StreamWriter(DeckStringFilePath, true);
+    private HashSet<string> _seenDeckIds = [with(StringComparer.Ordinal)];
+    private static string GetDeckId(string path)
+    {
+        var m = DeckIdFinder.Match(path);
+        return m.Success ? m.Groups[1].Value : path;
+    }
+    [GeneratedRegex("""href="(/decks/\d+[^"]*)""")]
+    private static partial Regex DeckMatcher { get; }
+    [GeneratedRegex("""data-clipboard-text="([^"]+)""")]
+    private static partial Regex DeckCodeMatcher { get; }
+    [GeneratedRegex("""rel="next""")]
+    private static partial Regex NextPageMatcher { get; }
+    [GeneratedRegex(@"/decks/(\d+)")]
+    private static partial Regex DeckIdFinder { get; }
+    [GeneratedRegex("""<title>([^<]+)""")]
+    private static partial Regex TitleFinder { get; }
+
+    private static async Task<string> GetHtmlAsync(string url, bool premium, CancellationToken ct)
     {
         var qs = HttpUtility.ParseQueryString("");
-        qs["apikey"] = zenrowsApiKey;
+        qs["apikey"] = ApiKey;
         qs["url"] = url;
         qs["js_render"] = "true";
         qs["premium_proxy"] = premium.ToString();
 
-        using var response = await http.GetAsync(
+        using var response = await Client.GetAsync(
                         $"https://api.zenrows.com/v1/?{qs}",
                         HttpCompletionOption.ResponseHeadersRead,
                         ct);
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadAsStringAsync(ct);
     }
+
+    public int PageNr { get; private set; } = 4;
 
     public async Task<Dictionary<string, string>> FetchPageAsync(CancellationToken ct = default)
     {
@@ -45,10 +67,9 @@ public sealed partial class HearthpwnDecks(string zenrowsApiKey, HttpClient http
             listing = await GetHtmlAsync(listingUrl, premium: true, ct);
 
         var paths = DeckMatcher.Matches(listing)
-            .Select(m => m.Groups[1].Value)
+            .Select(match => match.Groups[1].Value)
             .Distinct()
-            .Where(p => _seenDeckIds.Add(DeckId(p)))
-            .ToList();
+            .Where(path => _seenDeckIds.Add(GetDeckId(path)));
 
         var decks = new Dictionary<string, string>(StringComparer.Ordinal);
 
@@ -62,8 +83,7 @@ public sealed partial class HearthpwnDecks(string zenrowsApiKey, HttpClient http
             if (code.Length == 0)
                 continue;
 
-            var title = WebUtility.HtmlDecode(
-                Regex.Match(html, """<title>([^<]+)""").Groups[1].Value);
+            var title = WebUtility.HtmlDecode(TitleFinder.Match(html).Groups[1].Value);
             var name = title
                 .Replace(" - Hearthstone Decks", "", StringComparison.Ordinal)
                 .Replace(" | Hearthstone", "", StringComparison.Ordinal)
@@ -79,63 +99,43 @@ public sealed partial class HearthpwnDecks(string zenrowsApiKey, HttpClient http
         return decks;
     }
 
-    private static string DeckId(string path)
+    public async IAsyncEnumerable<Result> FetchMultiplePagesAsync(int stopAtPageNr)
     {
-        var m = DeckIdFinder.Match(path);
-        return m.Success ? m.Groups[1].Value : path;
+        // FetchPageAsync advances PageNr only when a next link exists.
+        // If it did not advance, we are done.
+        while (PageNr <= stopAtPageNr)
+        {
+            var decks = await FetchPageAsync();
+
+            foreach (var (name, code) in decks)
+            {
+                Writer.WriteLine($"{name} = {code}");
+                yield return new(name, code, PageNr);
+            }
+        }
     }
-
-    [GeneratedRegex("""href="(/decks/\d+[^"]*)""")]
-    private static partial Regex DeckMatcher { get; }
-
-    [GeneratedRegex("""data-clipboard-text="([^"]+)""")]
-    private static partial Regex DeckCodeMatcher { get; }
-
-    [GeneratedRegex("""rel="next""")]
-    private static partial Regex NextPageMatcher { get; }
-
-    [GeneratedRegex(@"/decks/(\d+)")]
-    private static partial Regex DeckIdFinder { get; }
 }
 
 public partial class MainWindow : Window
 {
     private const int MAX_PAGES_WANTED = 5;
 
-    private HearthpwnDecks? DeckFinder { get; set; }
+    private readonly HearthPwnDeckScrapper DeckFinder;
 
     public MainWindow()
     {
         InitializeComponent();
+        DeckFinder ??= new HearthPwnDeckScrapper();
     }
 
     private async void OnBtnClick(object? sender, RoutedEventArgs e)
     {
         btn_1.IsEnabled = false;
-        btn_1.Content = "Am Scrapping...Can take up to 5 minutes, so be patient!";
-        const string apiKey = "ce13183831474229f1c19ef9e98fb213b13e1f52";
-        using HttpClient http = new() { Timeout = TimeSpan.FromSeconds(240) };
-        string deckStringFilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Desktop), "deckcodes.txt");
-        // await using var deckStringFile = File.OpenWrite(deckStringFilePath);
-        await using var writer = new StreamWriter(deckStringFilePath, true);
-        DeckFinder ??= new HearthpwnDecks(apiKey, http);
 
-        while (DeckFinder.PageNr <= MAX_PAGES_WANTED)
+        await foreach (var entry in DeckFinder.FetchMultiplePagesAsync(MAX_PAGES_WANTED))
         {
-            var page = DeckFinder.PageNr;
-            btn_1.Content = $"Page {page}...";
-            var decks = await DeckFinder.FetchPageAsync();
-
-            foreach (var (name, code) in decks)
-            {
-                writer.WriteLine($"{name} = {code}");
-                Console.WriteLine($"Found: {DeckFinder.PageNr}. {name}");
-            }
-
-            // FetchPageAsync advances PageNr only when a next link exists.
-            // If it did not advance, we are done.
-            if (DeckFinder.PageNr == page)
-                break;
+            btn_1.Content = $"Page {entry.PageNr}...";
+            Console.WriteLine(entry);
         }
 
         btn_1.IsEnabled = true;
