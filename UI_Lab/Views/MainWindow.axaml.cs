@@ -18,10 +18,10 @@ public sealed record Result(string Name, string Code, int PageNr);
 
 public sealed partial class HearthPwnDeckScrapper()
 {
-    private const string ApiKey = "ce13183831474229f1c19ef9e98fb213b13e1f52";
+    private const string ApiKey = "85703ef5fec859f1d0529887e8fdab1ced52866c";
     private static readonly HttpClient Client = new() { Timeout = TimeSpan.FromSeconds(240) };
     private static readonly string DeckStringFilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Desktop), "deckcodes.txt");
-    private static readonly StreamWriter Writer = new StreamWriter(DeckStringFilePath, true);
+    private static readonly StreamWriter Writer = new(DeckStringFilePath, true);
     private HashSet<string> _seenDeckIds = [with(StringComparer.Ordinal)];
     private static string GetDeckId(string path)
     {
@@ -57,7 +57,7 @@ public sealed partial class HearthPwnDeckScrapper()
 
     public int PageNr { get; private set; } = 4;
 
-    public async Task<Dictionary<string, string>> FetchPageAsync(CancellationToken ct = default)
+    public async Task<IDictionary<string, string>> FetchPageAsync(CancellationToken ct = default)
     {
         var listingUrl = $"https://www.hearthpwn.com/decks?page={PageNr}";
         var listing = await GetHtmlAsync(listingUrl, premium: true, ct);
@@ -110,6 +110,7 @@ public sealed partial class HearthPwnDeckScrapper()
             foreach (var (name, code) in decks)
             {
                 Writer.WriteLine($"{name} = {code}");
+
                 yield return new(name, code, PageNr);
             }
         }
@@ -118,7 +119,7 @@ public sealed partial class HearthPwnDeckScrapper()
 
 public partial class MainWindow : Window
 {
-    private const int MAX_PAGES_WANTED = 5;
+    private const int STOP_AT_THIS_PAGE_NR = 7;
 
     private readonly HearthPwnDeckScrapper DeckFinder;
 
@@ -132,9 +133,11 @@ public partial class MainWindow : Window
     {
         btn_1.IsEnabled = false;
 
-        await foreach (var entry in DeckFinder.FetchMultiplePagesAsync(MAX_PAGES_WANTED))
+        await foreach (var entry in DeckFinder.FetchMultiplePagesAsync(STOP_AT_THIS_PAGE_NR))
         {
-            btn_1.Content = $"Page {entry.PageNr}...";
+            ;//have to go 1 back since he fetched the data for X but already did X + 1 for the pageNr and we get the x+1 nr!
+            int currentTruePageNr = entry.PageNr - 1;
+            btn_1.Content = $"Page {currentTruePageNr}...";
             Console.WriteLine(entry);
         }
 
