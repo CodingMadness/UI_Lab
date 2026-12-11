@@ -20,7 +20,7 @@ public sealed record Result(string Name, string Code, int PageNr);
 
 public sealed partial class HearthPwnDeckScrapper()
 {
-    private const string ApiKey = "85703ef5fec859f1d0529887e8fdab1ced52866c";
+    private const string ApiKey = "04f56e7e8f581c6a41b305ebfd909387e50ffc0d";
     private static readonly string LocalAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
     private static readonly HttpCache Cache = new(
         Path.Combine(LocalAppData, "UI_Lab", "http-cache"),
@@ -37,7 +37,6 @@ public sealed partial class HearthPwnDeckScrapper()
         new HttpClient { Timeout = TimeSpan.FromSeconds(240) },
         maxEntries: 100,
         maxRetries: 2,
-        alwaysRevalidate: true,
         cache404: false);
 
     private static readonly string DeckStringFilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Desktop), "deckcodes.txt");
@@ -76,12 +75,9 @@ public sealed partial class HearthPwnDeckScrapper()
     private static async Task<string> CompletePageAsync(string url, CancellationToken ct)
     {
         var html = await GetHtmlAsync(url, premium: true, ct);
-        if (IsCompleteDeckPage(html))
-            return html;
-
-        return await GetHtmlFreshAsync(url, premium: true, ct);
+        return IsCompleteDeckPage(html) ? html : await GetHtmlFreshAsync(url, premium: true, ct);
     }
-    public int PageNr { get; private set; } = 4;
+    public int PageNr { get; private set; } = 7;
     public async Task<IDictionary<string, string>> FetchPageAsync(CancellationToken ct = default)
     {
         var listingUrl = $"https://www.hearthpwn.com/decks?page={PageNr}";
@@ -119,7 +115,7 @@ public sealed partial class HearthPwnDeckScrapper()
                 .Replace(" | Hearthstone", "", StringComparison.Ordinal)
                 .Trim();
 
-            decks[name.Length == 0 ? path : name] = code;
+            decks[name.Length is 0 ? path : name] = code;
         }
 
         // advance only after a successful page, and only if a next page exists
