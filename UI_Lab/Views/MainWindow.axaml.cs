@@ -101,6 +101,7 @@ public sealed partial class HearthpwnDecks(string zenrowsApiKey, HttpClient http
 public partial class MainWindow : Window
 {
     private const int MAX_PAGES_WANTED = 5;
+
     private HearthpwnDecks? DeckFinder { get; set; }
 
     public MainWindow()
@@ -115,8 +116,8 @@ public partial class MainWindow : Window
         const string apiKey = "ce13183831474229f1c19ef9e98fb213b13e1f52";
         using HttpClient http = new() { Timeout = TimeSpan.FromSeconds(240) };
         string deckStringFilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Desktop), "deckcodes.txt");
-        await using var deckStringFile = File.OpenWrite(deckStringFilePath);
-        await using var writer = new StreamWriter(deckStringFile);
+        // await using var deckStringFile = File.OpenWrite(deckStringFilePath);
+        await using var writer = new StreamWriter(deckStringFilePath, true);
         DeckFinder ??= new HearthpwnDecks(apiKey, http);
 
         while (DeckFinder.PageNr <= MAX_PAGES_WANTED)
