@@ -30,6 +30,9 @@ public sealed partial class HearthPwnDeckScrapper()
         minFreshness: TimeSpan.FromHours(6),    // ZenRows sends no expiry
         cache404: false);
 
+    // A truncated 200 is cached for minFreshness. This client skips that entry.
+    private static readonly HttpClient Direct = new() { Timeout = TimeSpan.FromSeconds(240) };
+
     private static readonly string DeckStringFilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Desktop), "deckcodes.txt");
     private static readonly StreamWriter Writer = new(DeckStringFilePath, true);
     private HashSet<string> _seenDeckIds = [with(StringComparer.Ordinal)];
@@ -59,34 +62,38 @@ public sealed partial class HearthPwnDeckScrapper()
     }
     private static Task<string> GetHtmlAsync(string url, bool premium, CancellationToken ct)
         => Cache.StringAsync(ZenRowsUrl(url, premium), cancel: ct);
-    // only used when the first body is too short to trust
-    private static Task<string> GetHtmlFreshAsync(string url, bool premium, CancellationToken ct)
-        => Cache.StringAsync(ZenRowsUrl(url, premium), staleIfError: true, cancel: ct);
-    // A short 200 is not a failure to Replicant, so force a second hit
-    // only when the first body is incomplete. The second call revalidates.
+    private static async Task<string> GetDirectAsync(string url, bool premium, CancellationToken ct)
+    {
+        using var response = await Direct.GetAsync(
+            ZenRowsUrl(url, premium),
+            HttpCompletionOption.ResponseHeadersRead,
+            ct);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadAsStringAsync(ct);
+    }
+    private static bool IsCompleteDeckPage(string html)
+        => html.Length >= 10_000 && html.Contains("data-clipboard-text", StringComparison.Ordinal);
     private static async Task<string> CompletePageAsync(string url, CancellationToken ct)
     {
         var html = await GetHtmlAsync(url, premium: true, ct);
+        if (IsCompleteDeckPage(html))
+            return html;
 
-        //try when bad condition anew!
-        if (html.Length < 10_000 || !html.Contains("data-clipboard-text", StringComparison.Ordinal))
-            html = await GetHtmlFreshAsync(url, premium: true, ct);
-
-        return await Cache.StringAsync(html, staleIfError: true, cancel: ct);
+        return await GetDirectAsync(url, premium: true, ct);
     }
     public int PageNr { get; private set; } = 4;
     public async Task<IDictionary<string, string>> FetchPageAsync(CancellationToken ct = default)
     {
         var listingUrl = $"https://www.hearthpwn.com/decks?page={PageNr}";
-        var listing = ZenRowsUrl(listingUrl, premium: true);
+        var listing = await GetHtmlAsync(listingUrl, premium: true, ct);
 
-        Console.WriteLine($"Beginning of data scrapping on url: {listing} \n");
+        Console.WriteLine($"Beginning of data scrapping on url: {listingUrl} \n");
 
-        // listing can come back head-only; retry once if almost no deck links
+        // listing can come back head-only; a cached short body must be bypassed
         if (DeckMatcher.Count(listing) < 5)
         {
-            Console.WriteLine($"some missing links from data scrapping on url: {listing} \n");
-            listing = ZenRowsUrl(listingUrl, premium: true);
+            Console.WriteLine($"some missing links from data scrapping on url: {listingUrl} \n");
+            listing = await GetDirectAsync(listingUrl, premium: true, ct);
         }
 
         var paths = DeckMatcher.Matches(listing)
@@ -99,7 +106,7 @@ public sealed partial class HearthPwnDeckScrapper()
 
         foreach (string path in paths)
         {
-            var html = await CompletePageAsync(path, ct);
+            var html = await CompletePageAsync($"https://www.hearthpwn.com{path}", ct);
 
             var code = DeckCodeMatcher.Match(html).Groups[1].Value;
 
@@ -127,14 +134,18 @@ public sealed partial class HearthPwnDeckScrapper()
         // If it did not advance, we are done.
         while (PageNr <= stopAtPageNr)
         {
+            var fetched = PageNr;
             var decks = await FetchPageAsync();
 
             foreach (var (name, code) in decks)
             {
                 Writer.WriteLine($"{name} = {code}");
 
-                yield return new(name, code, PageNr - 1);
+                yield return new(name, code, fetched);
             }
+
+            if (PageNr == fetched)
+                yield break;
         }
     }
 }
@@ -156,7 +167,6 @@ public partial class MainWindow : Window
 
         await foreach (var entry in DeckFinder.FetchMultiplePagesAsync(STOP_AT_THIS_PAGE_NR))
         {
-            ;//have to go 1 back since he fetched the data for X but already did X + 1 for the pageNr and we get the x+1 nr!
             btn_1.Content = $"Page {entry.PageNr}...";
             Console.WriteLine(entry);
         }
