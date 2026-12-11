@@ -1,5 +1,6 @@
-﻿using Avalonia;
 using System;
+
+using Avalonia;
 
 namespace UI_Lab;
 
@@ -16,6 +17,5 @@ sealed class Program
     public static AppBuilder BuildAvaloniaApp()
         => AppBuilder.Configure<App>()
             .UsePlatformDetect()
-            .WithInterFont()
             .LogToTrace();
 }
