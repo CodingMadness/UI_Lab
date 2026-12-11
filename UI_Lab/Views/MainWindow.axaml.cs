@@ -30,8 +30,15 @@ public sealed partial class HearthPwnDeckScrapper()
         minFreshness: TimeSpan.FromHours(6),    // ZenRows sends no expiry
         cache404: false);
 
-    // A truncated 200 is cached for minFreshness. This client skips that entry.
-    private static readonly HttpClient Direct = new() { Timeout = TimeSpan.FromSeconds(240) };
+    // StringAsync has no per-call revalidate flag, and one directory can hold
+    // only one cache. This second cache ignores minFreshness on every use.
+    private static readonly HttpCache FreshCache = new(
+        Path.Combine(LocalAppData, "UI_Lab", "http-cache-fresh"),
+        new HttpClient { Timeout = TimeSpan.FromSeconds(240) },
+        maxEntries: 100,
+        maxRetries: 2,
+        alwaysRevalidate: true,
+        cache404: false);
 
     private static readonly string DeckStringFilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Desktop), "deckcodes.txt");
     private static readonly StreamWriter Writer = new(DeckStringFilePath, true);
@@ -62,15 +69,8 @@ public sealed partial class HearthPwnDeckScrapper()
     }
     private static Task<string> GetHtmlAsync(string url, bool premium, CancellationToken ct)
         => Cache.StringAsync(ZenRowsUrl(url, premium), cancel: ct);
-    private static async Task<string> GetDirectAsync(string url, bool premium, CancellationToken ct)
-    {
-        using var response = await Direct.GetAsync(
-            ZenRowsUrl(url, premium),
-            HttpCompletionOption.ResponseHeadersRead,
-            ct);
-        response.EnsureSuccessStatusCode();
-        return await response.Content.ReadAsStringAsync(ct);
-    }
+    private static Task<string> GetHtmlFreshAsync(string url, bool premium, CancellationToken ct)
+        => FreshCache.StringAsync(ZenRowsUrl(url, premium), staleIfError: true, cancel: ct);
     private static bool IsCompleteDeckPage(string html)
         => html.Length >= 10_000 && html.Contains("data-clipboard-text", StringComparison.Ordinal);
     private static async Task<string> CompletePageAsync(string url, CancellationToken ct)
@@ -79,7 +79,7 @@ public sealed partial class HearthPwnDeckScrapper()
         if (IsCompleteDeckPage(html))
             return html;
 
-        return await GetDirectAsync(url, premium: true, ct);
+        return await GetHtmlFreshAsync(url, premium: true, ct);
     }
     public int PageNr { get; private set; } = 4;
     public async Task<IDictionary<string, string>> FetchPageAsync(CancellationToken ct = default)
@@ -89,11 +89,11 @@ public sealed partial class HearthPwnDeckScrapper()
 
         Console.WriteLine($"Beginning of data scrapping on url: {listingUrl} \n");
 
-        // listing can come back head-only; a cached short body must be bypassed
+        // listing can come back head-only; the 6h cache must not answer that retry
         if (DeckMatcher.Count(listing) < 5)
         {
             Console.WriteLine($"some missing links from data scrapping on url: {listingUrl} \n");
-            listing = await GetDirectAsync(listingUrl, premium: true, ct);
+            listing = await GetHtmlFreshAsync(listingUrl, premium: true, ct);
         }
 
         var paths = DeckMatcher.Matches(listing)
