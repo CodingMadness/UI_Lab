@@ -38,7 +38,6 @@ public sealed partial class HearthPwnDeckScrapper()
     private static partial Regex DeckIdFinder { get; }
     [GeneratedRegex("""<title>([^<]+)""")]
     private static partial Regex TitleFinder { get; }
-
     private static async Task<string> GetHtmlAsync(string url, bool premium, CancellationToken ct)
     {
         var qs = HttpUtility.ParseQueryString("");
@@ -54,22 +53,26 @@ public sealed partial class HearthPwnDeckScrapper()
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadAsStringAsync(ct);
     }
-
     public int PageNr { get; private set; } = 4;
-
     public async Task<IDictionary<string, string>> FetchPageAsync(CancellationToken ct = default)
     {
         var listingUrl = $"https://www.hearthpwn.com/decks?page={PageNr}";
         var listing = await GetHtmlAsync(listingUrl, premium: true, ct);
 
+        Console.WriteLine($"Beginning of data scrapping on url: {listing} \n");
+
         // listing can come back head-only; retry once if almost no deck links
         if (DeckMatcher.Count(listing) < 5)
+        {
+            Console.WriteLine($"some missing links from data scrapping on url: {listing} \n");
             listing = await GetHtmlAsync(listingUrl, premium: true, ct);
+        }
 
         var paths = DeckMatcher.Matches(listing)
             .Select(match => match.Groups[1].Value)
             .Distinct()
-            .Where(path => _seenDeckIds.Add(GetDeckId(path)));
+            .Where(path => _seenDeckIds.Add(GetDeckId(path)))
+            .ToList();
 
         var decks = new Dictionary<string, string>(StringComparer.Ordinal);
 
@@ -98,7 +101,6 @@ public sealed partial class HearthPwnDeckScrapper()
 
         return decks;
     }
-
     public async IAsyncEnumerable<Result> FetchMultiplePagesAsync(int stopAtPageNr)
     {
         // FetchPageAsync advances PageNr only when a next link exists.
@@ -111,7 +113,7 @@ public sealed partial class HearthPwnDeckScrapper()
             {
                 Writer.WriteLine($"{name} = {code}");
 
-                yield return new(name, code, PageNr);
+                yield return new(name, code, PageNr - 1);
             }
         }
     }
@@ -121,12 +123,11 @@ public partial class MainWindow : Window
 {
     private const int STOP_AT_THIS_PAGE_NR = 7;
 
-    private readonly HearthPwnDeckScrapper DeckFinder;
+    private static readonly HearthPwnDeckScrapper DeckFinder = new();
 
     public MainWindow()
     {
         InitializeComponent();
-        DeckFinder ??= new HearthPwnDeckScrapper();
     }
 
     private async void OnBtnClick(object? sender, RoutedEventArgs e)
@@ -136,8 +137,7 @@ public partial class MainWindow : Window
         await foreach (var entry in DeckFinder.FetchMultiplePagesAsync(STOP_AT_THIS_PAGE_NR))
         {
             ;//have to go 1 back since he fetched the data for X but already did X + 1 for the pageNr and we get the x+1 nr!
-            int currentTruePageNr = entry.PageNr - 1;
-            btn_1.Content = $"Page {currentTruePageNr}...";
+            btn_1.Content = $"Page {entry.PageNr}...";
             Console.WriteLine(entry);
         }
 
