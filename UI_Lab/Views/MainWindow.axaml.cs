@@ -12,6 +12,8 @@ using System.Web;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 
+using Replicant;
+
 namespace UI_Lab.Views;
 
 public sealed record Result(string Name, string Code, int PageNr);
@@ -19,7 +21,15 @@ public sealed record Result(string Name, string Code, int PageNr);
 public sealed partial class HearthPwnDeckScrapper()
 {
     private const string ApiKey = "85703ef5fec859f1d0529887e8fdab1ced52866c";
-    private static readonly HttpClient Client = new() { Timeout = TimeSpan.FromSeconds(240) };
+    private static readonly string LocalAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+    private static readonly HttpCache Cache = new(
+        Path.Combine(LocalAppData, "UI_Lab", "http-cache"),
+        new HttpClient { Timeout = TimeSpan.FromSeconds(240) },
+        maxEntries: 500,
+        maxRetries: 2,                          // 5xx / 408, not truncated bodies
+        minFreshness: TimeSpan.FromHours(6),    // ZenRows sends no expiry
+        cache404: false);
+
     private static readonly string DeckStringFilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Desktop), "deckcodes.txt");
     private static readonly StreamWriter Writer = new(DeckStringFilePath, true);
     private HashSet<string> _seenDeckIds = [with(StringComparer.Ordinal)];
@@ -38,26 +48,37 @@ public sealed partial class HearthPwnDeckScrapper()
     private static partial Regex DeckIdFinder { get; }
     [GeneratedRegex("""<title>([^<]+)""")]
     private static partial Regex TitleFinder { get; }
-    private static async Task<string> GetHtmlAsync(string url, bool premium, CancellationToken ct)
+    private static string ZenRowsUrl(string url, bool premium)
     {
         var qs = HttpUtility.ParseQueryString("");
         qs["apikey"] = ApiKey;
         qs["url"] = url;
         qs["js_render"] = "true";
         qs["premium_proxy"] = premium.ToString();
+        return $"https://api.zenrows.com/v1/?{qs}";
+    }
+    private static Task<string> GetHtmlAsync(string url, bool premium, CancellationToken ct)
+        => Cache.StringAsync(ZenRowsUrl(url, premium), cancel: ct);
+    // only used when the first body is too short to trust
+    private static Task<string> GetHtmlFreshAsync(string url, bool premium, CancellationToken ct)
+        => Cache.StringAsync(ZenRowsUrl(url, premium), staleIfError: true, cancel: ct);
+    // A short 200 is not a failure to Replicant, so force a second hit
+    // only when the first body is incomplete. The second call revalidates.
+    private static async Task<string> CompletePageAsync(string url, CancellationToken ct)
+    {
+        var html = await GetHtmlAsync(url, premium: true, ct);
 
-        using var response = await Client.GetAsync(
-                        $"https://api.zenrows.com/v1/?{qs}",
-                        HttpCompletionOption.ResponseHeadersRead,
-                        ct);
-        response.EnsureSuccessStatusCode();
-        return await response.Content.ReadAsStringAsync(ct);
+        //try when bad condition anew!
+        if (html.Length < 10_000 || !html.Contains("data-clipboard-text", StringComparison.Ordinal))
+            html = await GetHtmlFreshAsync(url, premium: true, ct);
+
+        return await Cache.StringAsync(html, staleIfError: true, cancel: ct);
     }
     public int PageNr { get; private set; } = 4;
     public async Task<IDictionary<string, string>> FetchPageAsync(CancellationToken ct = default)
     {
         var listingUrl = $"https://www.hearthpwn.com/decks?page={PageNr}";
-        var listing = await GetHtmlAsync(listingUrl, premium: true, ct);
+        var listing = ZenRowsUrl(listingUrl, premium: true);
 
         Console.WriteLine($"Beginning of data scrapping on url: {listing} \n");
 
@@ -65,7 +86,7 @@ public sealed partial class HearthPwnDeckScrapper()
         if (DeckMatcher.Count(listing) < 5)
         {
             Console.WriteLine($"some missing links from data scrapping on url: {listing} \n");
-            listing = await GetHtmlAsync(listingUrl, premium: true, ct);
+            listing = ZenRowsUrl(listingUrl, premium: true);
         }
 
         var paths = DeckMatcher.Matches(listing)
@@ -76,14 +97,13 @@ public sealed partial class HearthPwnDeckScrapper()
 
         var decks = new Dictionary<string, string>(StringComparer.Ordinal);
 
-        foreach (var path in paths)
+        foreach (string path in paths)
         {
-            var html = await GetHtmlAsync($"https://www.hearthpwn.com{path}", premium: true, ct);
-            if (html.Length < 10_000 || !html.Contains("data-clipboard-text", StringComparison.Ordinal))
-                html = await GetHtmlAsync($"https://www.hearthpwn.com{path}", premium: true, ct);
+            var html = await CompletePageAsync(path, ct);
 
             var code = DeckCodeMatcher.Match(html).Groups[1].Value;
-            if (code.Length == 0)
+
+            if (code.Length is 0)
                 continue;
 
             var title = WebUtility.HtmlDecode(TitleFinder.Match(html).Groups[1].Value);

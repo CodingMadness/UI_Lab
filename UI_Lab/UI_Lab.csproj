@@ -20,6 +20,7 @@
     <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
     <PackageReference Include="DotNext" Version="6.17.0" />
     <PackageReference Include="MessageBox.Avalonia" Version="12.1.0" />
+    <PackageReference Include="Replicant" Version="3.3.1" />
     <PackageReference Include="RestSharp" Version="114.1.0" />
   </ItemGroup>
 
