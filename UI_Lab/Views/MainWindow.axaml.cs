@@ -15,7 +15,8 @@ namespace UI_Lab.Views;
 
 public sealed partial class HearthpwnDecks(string zenrowsApiKey, HttpClient http)
 {
-    public int PageNr { get; private set; } = 3;
+    public int PageNr { get; private set; } = 1;
+    private readonly HashSet<string> _seenDeckIds = new(StringComparer.Ordinal);
 
     private async Task<string> GetHtmlAsync(string url, bool premium, CancellationToken ct)
     {
@@ -31,13 +32,19 @@ public sealed partial class HearthpwnDecks(string zenrowsApiKey, HttpClient http
         return await response.Content.ReadAsStringAsync(ct);
     }
 
-    public async Task<Dictionary<string, string>> FetchAsync(CancellationToken ct = default)
+    public async Task<Dictionary<string, string>> FetchPageAsync(CancellationToken ct = default)
     {
-        var listing = await GetHtmlAsync($"https://www.hearthpwn.com/decks?page={PageNr++}", premium: false, ct);
+        var listingUrl = $"https://www.hearthpwn.com/decks?page={PageNr}";
+        var listing = await GetHtmlAsync(listingUrl, premium: true, ct);
+
+        // listing can come back head-only; retry once if almost no deck links
+        if (DeckMatcher.Matches(listing).Count < 5)
+            listing = await GetHtmlAsync(listingUrl, premium: true, ct);
 
         var paths = DeckMatcher.Matches(listing)
             .Select(m => m.Groups[1].Value)
             .Distinct()
+            .Where(p => _seenDeckIds.Add(DeckId(p)))
             .ToList();
 
         var decks = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -60,10 +67,19 @@ public sealed partial class HearthpwnDecks(string zenrowsApiKey, HttpClient http
                 .Trim();
 
             decks[name.Length == 0 ? path : name] = code;
-
         }
 
+        // advance only after a successful page, and only if a next page exists
+        if (NextPageMatcher.IsMatch(listing))
+            PageNr++;
+
         return decks;
+    }
+
+    private static string DeckId(string path)
+    {
+        var m = Regex.Match(path, @"/decks/(\d+)");
+        return m.Success ? m.Groups[1].Value : path;
     }
 
     [GeneratedRegex("""href="(/decks/\d+[^"]*)""")]
@@ -71,11 +87,15 @@ public sealed partial class HearthpwnDecks(string zenrowsApiKey, HttpClient http
 
     [GeneratedRegex("""data-clipboard-text="([^"]+)""")]
     private static partial Regex DeckCodeMatcher { get; }
+
+    [GeneratedRegex("""rel="next"""")]
+    private static partial Regex NextPageMatcher { get; }
 }
 
 public partial class MainWindow : Window
 {
     private const int MAX_PAGES_WANTED = 25;
+    private HearthpwnDecks? _deckFinder;
 
     public MainWindow()
     {
@@ -88,18 +108,24 @@ public partial class MainWindow : Window
         btn_1.Content = "Am Scrapping...Can take up to 5 minutes, so be patient!";
         var apiKey = "ce13183831474229f1c19ef9e98fb213b13e1f52";
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(240) };
-        var deckFinder = new HearthpwnDecks(apiKey, http);
-        var decks = await deckFinder.FetchAsync();
+        _deckFinder = new HearthpwnDecks(apiKey, http);
 
-        foreach (var (name, code) in decks)
-            Console.WriteLine($"{name} = {code}");
+        while (_deckFinder.PageNr <= MAX_PAGES_WANTED)
+        {
+            var page = _deckFinder.PageNr;
+            btn_1.Content = $"Page {page}...";
+            var decks = await _deckFinder.FetchPageAsync();
+
+            foreach (var (name, code) in decks)
+                Console.WriteLine($"{name} = {code}");
+
+            // FetchPageAsync advances PageNr only when a next link exists.
+            // If it did not advance, we are done.
+            if (_deckFinder.PageNr == page)
+                break;
+        }
 
         btn_1.IsEnabled = true;
-
-        if (deckFinder.PageNr < MAX_PAGES_WANTED)
-        {
-            btn_1.Content = $"Page: {deckFinder.PageNr} done, continuing with next page";
-            OnBtnClick(sender, e);
-        }
+        btn_1.Content = "Done";
     }
 }
