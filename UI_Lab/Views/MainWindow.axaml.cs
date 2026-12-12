@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -16,9 +17,9 @@ using Replicant;
 
 namespace UI_Lab.Views;
 
-public sealed record Result(string Name, string Code, int PageNr);
+public sealed record DeckResult(string Name, string Code, int PageNr);
 
-public sealed partial class HearthPwnDeckScrapper()
+public sealed partial class HearthPwnDeckScrapper(int stopAtThisPageNr)
 {
     private const string ApiKey = "04f56e7e8f581c6a41b305ebfd909387e50ffc0d";
     private static readonly string LocalAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
@@ -39,7 +40,8 @@ public sealed partial class HearthPwnDeckScrapper()
         maxRetries: 2,
         cache404: false);
 
-    private static readonly string DeckStringFilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Desktop), "deckcodes.txt");
+    private static readonly string DeckStringFilePath =
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Desktop), "deckcodes.txt");
     private static readonly StreamWriter Writer = new(DeckStringFilePath, true);
     private HashSet<string> _seenDeckIds = [with(StringComparer.Ordinal)];
     private static string GetDeckId(string path)
@@ -77,8 +79,17 @@ public sealed partial class HearthPwnDeckScrapper()
         var html = await GetHtmlAsync(url, premium: true, ct);
         return IsCompleteDeckPage(html) ? html : await GetHtmlFreshAsync(url, premium: true, ct);
     }
-    public int PageNr { get; private set; } = 7;
-    public async Task<IDictionary<string, string>> FetchPageAsync(CancellationToken ct = default)
+
+    //PUBLIC MEMBERS
+    public int PageNr { get; private set; } = 8;
+    public int? StopAtThisPageNr
+    {
+        get => field >= PageNr
+                ? field
+                : null;
+    } = stopAtThisPageNr;
+
+    public async IAsyncEnumerable<DeckResult> FetchPageAsync([EnumeratorCancellation] CancellationToken ct = default)
     {
         var listingUrl = $"https://www.hearthpwn.com/decks?page={PageNr}";
         var listing = await GetHtmlAsync(listingUrl, premium: true, ct);
@@ -98,59 +109,86 @@ public sealed partial class HearthPwnDeckScrapper()
             .Where(path => _seenDeckIds.Add(GetDeckId(path)))
             .ToList();
 
-        var decks = new Dictionary<string, string>(StringComparer.Ordinal);
 
-        foreach (string path in paths)
+        DeckResult tmp = null!;
+        
+        loop: foreach (string path in paths)
         {
-            var html = await CompletePageAsync($"https://www.hearthpwn.com{path}", ct);
+            try
+            {
+                var html = await CompletePageAsync($"https://www.hearthpwn.com{path}", ct);
 
-            var code = DeckCodeMatcher.Match(html).Groups[1].Value;
+                var code = DeckCodeMatcher.Match(html).Groups[1].Value;
 
-            if (code.Length is 0)
-                continue;
+                if (code.Length is 0)
+                    continue;
 
-            var title = WebUtility.HtmlDecode(TitleFinder.Match(html).Groups[1].Value);
-            var name = title
-                .Replace(" - Hearthstone Decks", "", StringComparison.Ordinal)
-                .Replace(" | Hearthstone", "", StringComparison.Ordinal)
-                .Trim();
+                var title = WebUtility.HtmlDecode(TitleFinder.Match(html).Groups[1].Value);
 
-            decks[name.Length is 0 ? path : name] = code;
+                var name = title
+                    .Replace(" - Hearthstone Decks", "", StringComparison.Ordinal)
+                    .Replace(" | Hearthstone", "", StringComparison.Ordinal)
+                    .Trim();
+
+                var key = name.Length is 0 ? path : name;
+                tmp = new(key, code, PageNr - 1);
+
+            }
+            catch (HttpRequestException e)
+            {
+                switch (e.StatusCode)
+                {
+                    case HttpStatusCode.FailedDependency:
+                    case HttpStatusCode.NotFound:
+                    case HttpStatusCode.UnprocessableEntity or HttpStatusCode.UnprocessableContent:
+                    case HttpStatusCode.ServiceUnavailable:
+                    case HttpStatusCode.GatewayTimeout:
+                    case HttpStatusCode.InternalServerError: Console.WriteLine("yes");
+                    continue loop;
+                    case HttpStatusCode.BadRequest:
+                    case HttpStatusCode.Unauthorized:
+                    case HttpStatusCode.PaymentRequired:
+                    case HttpStatusCode.Forbidden:
+                    break loop;
+                }
+            }
+
+            yield return tmp;
         }
 
         // advance only after a successful page, and only if a next page exists
         if (NextPageMatcher.IsMatch(listing))
             PageNr++;
-
-        return decks;
     }
-    public async IAsyncEnumerable<Result> FetchMultiplePagesAsync(int stopAtPageNr)
+    public async IAsyncEnumerable<DeckResult> FetchMultiplePagesAsync()
     {
         // FetchPageAsync advances PageNr only when a next link exists.
         // If it did not advance, we are done.
-        while (PageNr <= stopAtPageNr)
+        while (PageNr <= StopAtThisPageNr)
         {
-            var fetched = PageNr;
-            var decks = await FetchPageAsync();
+            var fetchedPageNr = PageNr;
+            DeckResult tmp=null!;
 
-            foreach (var (name, code) in decks)
+            await foreach (var result in FetchPageAsync().WithCancellation(CancellationToken.None))
             {
-                Writer.WriteLine($"{name} = {code}");
-
-                yield return new(name, code, fetched);
+                (string name, string code) = (result.Name, result.Code);
+                await Writer.WriteLineAsync($"{name} = {code}");
+                tmp = result;
             }
 
-            if (PageNr == fetched)
+            if (PageNr == fetchedPageNr)
                 yield break;
+
+
+            yield return tmp;
+
         }
     }
 }
 
 public partial class MainWindow : Window
 {
-    private const int STOP_AT_THIS_PAGE_NR = 7;
-
-    private static readonly HearthPwnDeckScrapper DeckFinder = new();
+    private static readonly HearthPwnDeckScrapper DeckFinder = new(13);
 
     public MainWindow()
     {
@@ -159,15 +197,22 @@ public partial class MainWindow : Window
 
     private async void OnBtnClick(object? sender, RoutedEventArgs e)
     {
-        btn_1.IsEnabled = false;
-
-        await foreach (var entry in DeckFinder.FetchMultiplePagesAsync(STOP_AT_THIS_PAGE_NR))
+        try
         {
-            btn_1.Content = $"Page {entry.PageNr}...";
-            Console.WriteLine(entry);
-        }
+            btn_1.IsEnabled = false;
 
-        btn_1.IsEnabled = true;
-        btn_1.Content = "Done!";
+            await foreach (var entry in DeckFinder.FetchMultiplePagesAsync())
+            {
+                btn_1.Content = $"Page {entry.PageNr}...";
+                Console.WriteLine(entry);
+            }
+
+            btn_1.IsEnabled = true;
+            btn_1.Content = "Done!";
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine(ex.Message);
+        }
     }
 }
