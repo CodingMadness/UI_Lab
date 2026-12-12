@@ -43,7 +43,7 @@ public sealed partial class HearthPwnDeckScrapper(int stopAtThisPageNr)
     private static readonly string DeckStringFilePath =
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Desktop), "deckcodes.txt");
     private static readonly StreamWriter Writer = new(DeckStringFilePath, true);
-    private HashSet<string> _seenDeckIds = [with(StringComparer.Ordinal)];
+    private readonly HashSet<string> _seenDeckIds = new(StringComparer.Ordinal);
     private static string GetDeckId(string path)
     {
         var m = DeckIdFinder.Match(path);
@@ -57,7 +57,7 @@ public sealed partial class HearthPwnDeckScrapper(int stopAtThisPageNr)
     private static partial Regex NextPageMatcher { get; }
     [GeneratedRegex(@"/decks/(\d+)")]
     private static partial Regex DeckIdFinder { get; }
-    [GeneratedRegex("""<title>([^<]+)""")]
+    [GeneratedRegex("<title>([^<]+)")]
     private static partial Regex TitleFinder { get; }
     private static string ZenRowsUrl(string url, bool premium)
     {
@@ -81,7 +81,7 @@ public sealed partial class HearthPwnDeckScrapper(int stopAtThisPageNr)
     }
 
     //PUBLIC MEMBERS
-    public int PageNr { get; private set; } = 8;
+    public int PageNr { get; private set; } = 10;
     public int? StopAtThisPageNr
     {
         get => field >= PageNr
