@@ -27,10 +27,10 @@ public partial class MainViewModel(DefaultTheme genericTheme = null!) : ViewMode
     }
 
     [Observable]
-    public partial IEnumerable<Supporter> AllSupporters { get; set; }
+    public partial IEnumerable<Supporter>? AllSupporters { get; set; }
 
     [Observable]
-    public partial IEnumerable<Anchor> AllAnchors { get; set; }
+    public partial IEnumerable<Anchor>? AllAnchors { get; set; }
 
     [Observable]
     public partial Dictionary<string, List<BaseCard>> SupportersPerAnchor { get; set; } = new()

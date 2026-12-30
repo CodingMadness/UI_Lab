@@ -1,87 +1,159 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Net;
-using System.Net.Http;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Web;
 
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 
-using Replicant;
+using DotNext.Buffers;
+
+using Microsoft.Playwright;
 
 namespace UI_Lab.Views;
 
 public sealed record DeckResult(string Name, string Code, int PageNr);
 
-public sealed partial class HearthPwnDeckScrapper(int stopAtThisPageNr)
+// dotnet add package Microsoft.Playwright
+// after build, once: pwsh bin/Debug/<tfm>/playwright.ps1 install chromium
+public sealed partial class HearthPwnDeckScrapper(int stopAtThisPageNr) : IAsyncDisposable
 {
-    private const string ApiKey = "04f56e7e8f581c6a41b305ebfd909387e50ffc0d";
+    private const string BaseUrl = "https://www.hearthpwn.com";
     private static readonly string LocalAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-    private static readonly HttpCache Cache = new(
-        Path.Combine(LocalAppData, "UI_Lab", "http-cache"),
-        new HttpClient { Timeout = TimeSpan.FromSeconds(240) },
-        maxEntries: 500,
-        maxRetries: 2,                          // 5xx / 408, not truncated bodies
-        minFreshness: TimeSpan.FromHours(6),    // ZenRows sends no expiry
-        cache404: false);
 
-    // StringAsync has no per-call revalidate flag, and one directory can hold
-    // only one cache. This second cache ignores minFreshness on every use.
-    private static readonly HttpCache FreshCache = new(
-        Path.Combine(LocalAppData, "UI_Lab", "http-cache-fresh"),
-        new HttpClient { Timeout = TimeSpan.FromSeconds(240) },
-        maxEntries: 100,
-        maxRetries: 2,
-        cache404: false);
+    // Persistent browser profile: cookies (incl. a passed browser check) survive between runs.
+    private static readonly string ProfileDir = Path.Combine(LocalAppData, "UI_Lab", "pw-profile");
 
     private static readonly string DeckStringFilePath =
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Desktop), "deckcodes.txt");
-    private static readonly StreamWriter Writer = new(DeckStringFilePath, true);
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Desktop), "deckcodes.txt");
+
     private readonly HashSet<string> _seenDeckIds = new(StringComparer.Ordinal);
+    private readonly Random _rnd = new();
+    private IPlaywright? _playwright;
+    private IBrowserContext? _context;
+    private IPage? _page;
+    private StreamWriter? _writer;
+
+    [GeneratedRegex(@"^/decks/\d+")]
+    private static partial Regex DeckPathMatcher { get; }
+
+    [GeneratedRegex(@"/decks/(\d+)")]
+    private static partial Regex DeckIdFinder { get; }
+
     private static string GetDeckId(string path)
     {
         var m = DeckIdFinder.Match(path);
         return m.Success ? m.Groups[1].Value : path;
     }
-    [GeneratedRegex("""href="(/decks/\d+[^"]*)""")]
-    private static partial Regex DeckMatcher { get; }
-    [GeneratedRegex("""data-clipboard-text="([^"]+)""")]
-    private static partial Regex DeckCodeMatcher { get; }
-    [GeneratedRegex("""rel="next""")]
-    private static partial Regex NextPageMatcher { get; }
-    [GeneratedRegex(@"/decks/(\d+)")]
-    private static partial Regex DeckIdFinder { get; }
-    [GeneratedRegex("<title>([^<]+)")]
-    private static partial Regex TitleFinder { get; }
-    private static string ZenRowsUrl(string url, bool premium)
+
+    private async Task<IPage> GetPageAsync()
     {
-        var qs = HttpUtility.ParseQueryString("");
-        qs["apikey"] = ApiKey;
-        qs["url"] = url;
-        qs["js_render"] = "true";
-        qs["premium_proxy"] = premium.ToString();
-        return $"https://api.zenrows.com/v1/?{qs}";
+        if (_page is not null) return _page;
+        _playwright = await Playwright.CreateAsync();
+        _context = await _playwright.Chromium.LaunchPersistentContextAsync(ProfileDir, new() { Headless = false });
+        _page = _context.Pages.FirstOrDefault() ?? await _context.NewPageAsync();
+        return _page;
     }
-    private static Task<string> GetHtmlAsync(string url, bool premium, CancellationToken ct)
-        => Cache.StringAsync(ZenRowsUrl(url, premium), cancel: ct);
-    private static Task<string> GetHtmlFreshAsync(string url, bool premium, CancellationToken ct)
-        => FreshCache.StringAsync(ZenRowsUrl(url, premium), staleIfError: true, cancel: ct);
-    private static bool IsCompleteDeckPage(string html)
-        => html.Length >= 10_000 && html.Contains("data-clipboard-text", StringComparison.Ordinal);
-    private static async Task<string> CompletePageAsync(string url, CancellationToken ct)
+
+    private StreamWriter Writer => _writer ??= new(DeckStringFilePath, append: true) { AutoFlush = true };
+
+    private Task PoliteDelayAsync(CancellationToken ct) => Task.Delay(_rnd.Next(3000, 7000), ct);
+
+    private static async Task<bool> IsChallengeAsync(IPage page)
     {
-        var html = await GetHtmlAsync(url, premium: true, ct);
-        return IsCompleteDeckPage(html) ? html : await GetHtmlFreshAsync(url, premium: true, ct);
+        var title = await page.TitleAsync();
+        return title.Contains("Just a moment", StringComparison.OrdinalIgnoreCase)
+            || title.Contains("Attention Required", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Navigates and waits for <paramref name="readySelector"/>. False = skip this URL.</summary>
+    private async Task<bool> GoAsync(string url, string readySelector, CancellationToken ct)
+    {
+        var page = await GetPageAsync();
+
+        for (var attempt = 1; attempt <= 3; attempt++)
+        {
+            ct.ThrowIfCancellationRequested();
+            IResponse? response;
+            try
+            {
+                response = await page.GotoAsync(url, new() { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 60_000 });
+            }
+            catch (PlaywrightException e)
+            {
+                Console.WriteLine($"Navigation failed ({attempt}/3) {url}: {e.Message}");
+                await Task.Delay(10_000, ct);
+                continue;
+            }
+
+            // A browser check is solved by you in the visible window – no bypassing.
+            while (await IsChallengeAsync(page))
+            {
+                Console.WriteLine("Browser check shown – solve it in the window, then press Enter.");
+                Console.ReadLine();
+            }
+
+            switch (response?.Status)
+            {
+                case 404:
+                    return false;
+                case 429 or 503:
+                    Console.WriteLine($"{response.Status} – backing off 60 s");
+                    await Task.Delay(60_000, ct);
+                    continue;
+            }
+
+            try
+            {
+                await page.WaitForSelectorAsync(readySelector, new() { Timeout = 15_000 });
+                return true;
+            }
+            catch (PlaywrightException) // incl. Playwright's TimeoutException
+            {
+                Console.WriteLine($"'{readySelector}' not found ({attempt}/3) on {url}");
+            }
+        }
+        return false;
+    }
+
+    private async Task<DeckResult?> TryReadDeckAsync(string path, CancellationToken ct)
+    {
+        if (!await GoAsync(BaseUrl + path, "[data-clipboard-text]", ct))
+            return null;
+
+        var page = await GetPageAsync();
+        try
+        {
+            var values = await page.EvalOnSelectorAllAsync<string?[]>(
+                "[data-clipboard-text]", "els => els.map(e => e.getAttribute('data-clipboard-text'))");
+
+            // Deckstrings are base64 and start with "AAE"; other copy buttons are ignored.
+            var code = values.FirstOrDefault(v => v?.StartsWith("AAE", StringComparison.Ordinal) == true);
+            if (code is null) return null;
+
+            var name = (await page.TitleAsync())
+                .Replace(" - Hearthstone Decks", "", StringComparison.Ordinal)
+                .Replace(" | Hearthstone", "", StringComparison.Ordinal)
+                .Trim();
+
+            return new(name.Length is 0 ? path : name, code, PageNr - 1);
+        }
+        catch (PlaywrightException e)
+        {
+            Console.WriteLine($"Read failed {path}: {e.Message}");
+            return null;
+        }
     }
 
     //PUBLIC MEMBERS
     public int PageNr { get; private set; } = 10;
+
     public int? StopAtThisPageNr
     {
         get => field >= PageNr
@@ -91,128 +163,106 @@ public sealed partial class HearthPwnDeckScrapper(int stopAtThisPageNr)
 
     public async IAsyncEnumerable<DeckResult> FetchPageAsync([EnumeratorCancellation] CancellationToken ct = default)
     {
-        var listingUrl = $"https://www.hearthpwn.com/decks?page={PageNr}";
-        var listing = await GetHtmlAsync(listingUrl, premium: true, ct);
-
+        var listingUrl = $"{BaseUrl}/decks?page={PageNr}";
         Console.WriteLine($"Beginning of data scrapping on url: {listingUrl} \n");
 
-        // listing can come back head-only; the 6h cache must not answer that retry
-        if (DeckMatcher.Count(listing) < 5)
-        {
-            Console.WriteLine($"some missing links from data scrapping on url: {listingUrl} \n");
-            listing = await GetHtmlFreshAsync(listingUrl, premium: true, ct);
-        }
+        if (!await GoAsync(listingUrl, "a[href^='/decks/']", ct))
+            yield break;
 
-        var paths = DeckMatcher.Matches(listing)
-            .Select(match => match.Groups[1].Value)
+        var page = await GetPageAsync();
+        var hrefs = await page.EvalOnSelectorAllAsync<string?[]>(
+            "a[href^='/decks/']", "els => els.map(e => e.getAttribute('href'))");
+
+        var paths = hrefs
+            .OfType<string>()
+            .Where(h => DeckPathMatcher.IsMatch(h))
+            .Select(h => h.Split('?', '#')[0])
             .Distinct()
-            .Where(path => _seenDeckIds.Add(GetDeckId(path)))
+            .Where(h => _seenDeckIds.Add(GetDeckId(h)))
             .ToList();
 
+        var hasNextPage = await page.Locator("a[rel='next'], link[rel='next']").CountAsync() > 0;
 
-        DeckResult tmp = null!;
-        
-        loop: foreach (string path in paths)
+        foreach (var path in paths)
         {
-            try
-            {
-                var html = await CompletePageAsync($"https://www.hearthpwn.com{path}", ct);
-
-                var code = DeckCodeMatcher.Match(html).Groups[1].Value;
-
-                if (code.Length is 0)
-                    continue;
-
-                var title = WebUtility.HtmlDecode(TitleFinder.Match(html).Groups[1].Value);
-
-                var name = title
-                    .Replace(" - Hearthstone Decks", "", StringComparison.Ordinal)
-                    .Replace(" | Hearthstone", "", StringComparison.Ordinal)
-                    .Trim();
-
-                var key = name.Length is 0 ? path : name;
-                tmp = new(key, code, PageNr - 1);
-
-            }
-            catch (HttpRequestException e)
-            {
-                switch (e.StatusCode)
-                {
-                    case HttpStatusCode.FailedDependency:
-                    case HttpStatusCode.NotFound:
-                    case HttpStatusCode.UnprocessableEntity or HttpStatusCode.UnprocessableContent:
-                    case HttpStatusCode.ServiceUnavailable:
-                    case HttpStatusCode.GatewayTimeout:
-                    case HttpStatusCode.InternalServerError: Console.WriteLine("yes");
-                    continue loop;
-                    case HttpStatusCode.BadRequest:
-                    case HttpStatusCode.Unauthorized:
-                    case HttpStatusCode.PaymentRequired:
-                    case HttpStatusCode.Forbidden:
-                    break loop;
-                }
-            }
-
-            yield return tmp;
+            await PoliteDelayAsync(ct);
+            var result = await TryReadDeckAsync(path, ct);
+            if (result is not null)
+                yield return result;
         }
 
-        // advance only after a successful page, and only if a next page exists
-        if (NextPageMatcher.IsMatch(listing))
+        // advance only after a processed page, and only if a next page exists
+        if (hasNextPage)
             PageNr++;
     }
-    public async IAsyncEnumerable<DeckResult> FetchMultiplePagesAsync()
+
+    public async IAsyncEnumerable<DeckResult> FetchMultiplePagesAsync([EnumeratorCancellation] CancellationToken ct = default)
     {
         // FetchPageAsync advances PageNr only when a next link exists.
         // If it did not advance, we are done.
         while (PageNr <= StopAtThisPageNr)
         {
             var fetchedPageNr = PageNr;
-            DeckResult tmp=null!;
+            DeckResult? last = null;
 
-            await foreach (var result in FetchPageAsync().WithCancellation(CancellationToken.None))
+            await foreach (var result in FetchPageAsync(ct))
             {
-                (string name, string code) = (result.Name, result.Code);
-                await Writer.WriteLineAsync($"{name} = {code}");
-                tmp = result;
+                await Writer.WriteLineAsync($"{result.Name} = {result.Code}");
+                last = result;
             }
+
+            if (last is not null)
+                yield return last;
 
             if (PageNr == fetchedPageNr)
                 yield break;
 
-
-            yield return tmp;
-
+            await PoliteDelayAsync(ct);
         }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_writer is not null) await _writer.DisposeAsync();
+        if (_context is not null) await _context.CloseAsync();
+        _playwright?.Dispose();
     }
 }
 
 public partial class MainWindow : Window
 {
-    private static readonly HearthPwnDeckScrapper DeckFinder = new(13);
+    private readonly MemoryOwner<DeckResult> buffer = new(ArrayPool<DeckResult>.Shared, 100);
+    
+    // private static readonly HearthPwnDeckScrapper DeckScrapper = new(13);
 
     public MainWindow()
     {
         InitializeComponent();
+        StringBuilder x = new();
     }
 
     private async void OnBtnClick(object? sender, RoutedEventArgs e)
     {
-        try
-        {
-            btn_1.IsEnabled = false;
 
-            await foreach (var entry in DeckFinder.FetchMultiplePagesAsync())
-            {
-                btn_1.Content = $"Page {entry.PageNr}...";
-                Console.WriteLine(entry);
-            }
+        /*
+            **Improvements to PoolingArrayBufferWriter<> Class:**
+                - Allow setting a 'Capacity' as Count for how many objects you want (and not as is right now in Bytes)
+                - Add more clear documentation for (atleast) this buffer-type in how to use it APPROPIATELY
+                - Do not force the user to call "buffer.Advance(count)" himself but do it internally and thus
+                  make the method private because it should not be called at all by the user himself                        
+                - 
+        */
+        buffer.Span[0] = new("nameA", "codeA", 1);
+        
+        // using PoolingArrayBufferWriter<DeckResult> deckBuffer = new() { Capacity = 2048 }; //2KB => needs to be in bytes
+        PoolingArrayBufferWriter<int> abc;
+        // deckBuffer.Add(new("nameA", "codeA", 1));
+        // deckBuffer.Add(new("nameB", "codeB", 2));
+        // deckBuffer.Advance(2 * sizeof(DeckResult));
 
-            btn_1.IsEnabled = true;
-            btn_1.Content = "Done!";
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine(ex.Message);
-        }
+        // using PoolingBufferWriter<DeckResult> deckBuffer2 = new() { Capacity = 4096 }; //4KB => needs to be in bytes
+        // deckBuffer2.Add()
     }
 }
+
+
